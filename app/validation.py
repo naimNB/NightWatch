@@ -78,3 +78,36 @@ def check(e):
             strings(a,"account_id customer_id");integer(a,"balance")
         field(c,"rules",dict)
     return e
+
+
+# Only documented fields applicable to the event participate in facts/history.
+# Full incoming JSON is retained separately as the duplicate identity.
+CUSTOMER_FIELDS = set('id segment age_band account_age_days last_active_days avg_monthly_out home_geo'.split())
+ENVELOPE = set('session_id seq type ts received_at'.split())
+TYPE_FIELDS = {
+    'ANALYST_VERDICT': {'ref_seq','verdict'},
+    'BENEFICIARY_ADD': {'customer','beneficiary'},
+    'BILL_PAY': {'customer','account_id','amount','biller_category'},
+    'CARD_TXN': {'customer','account_id','amount','card_id','merchant','entry_mode'},
+    'DEVICE_CHANGE': {'customer','old_device_id','new_device_id'},
+    'LOGIN': {'customer','device_id','geo','success'},
+    'MFS_CASHOUT': {'customer','account_id','amount','agent_id','geo','memo'},
+    'PASSWORD_RESET': {'customer','device_id','method'},
+    'REMITTANCE_IN': {'customer','account_id','amount','source_country'},
+    'RULES_UPDATE': {'rules'},
+    'SALARY_CREDIT': {'customer','account_id','amount','source'},
+    'SESSION_END': set(), 'SESSION_START': {'config'}, 'SIM_SWAP': {'customer'},
+    'TRANSFER': {'customer','account_id','amount','rail','device_id','geo','counterparty','memo'},
+}
+
+
+def project(e):
+    """New dictionaries prevent caller mutation and ignore undocumented fields."""
+    from copy import deepcopy
+    out={k:deepcopy(v) for k,v in e.items() if k in ENVELOPE | TYPE_FIELDS[e['type']]}
+    for block, fields in {
+        'customer':CUSTOMER_FIELDS, 'counterparty':{'account_id','bank','name','first_seen'},
+        'beneficiary':{'account_id','bank','name'}, 'merchant':{'id','category','country'},
+    }.items():
+        if block in out:out[block]={k:v for k,v in out[block].items() if k in fields}
+    return out

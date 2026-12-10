@@ -1,19 +1,29 @@
 """Sequential session ledger; independent sessions run concurrently."""
 import asyncio, json
+from dataclasses import dataclass
+from copy import deepcopy
 from collections import Counter
 from .features import fact, time, OUT, IN, MONEY
 from .rules import compile_rules, match, names
-from .validation import Invalid,check
+from .validation import Invalid,check, project
 
 def ack():return {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
+
+@dataclass
+class Pending:
+    payload: str
+    event: dict
+    arrived: float
+    future: asyncio.Future
+
 
 class Session:
     def __init__(self,config):
         self.balances={a["account_id"]:a["balance"] for a in config["accounts"]}
         self.capacity=config["hold_capacity_per_hour"];self.gap=config["gap_timeout_ms"]/1000
         self.history=[];self.events={};self.cache={};self.pending={};self.holds={};self.fraud=set();self.frozen=set()
-        self.used=Counter();self.next=1;self.lock=asyncio.Lock();self.changed=asyncio.Condition(self.lock)
-        self.default=config["rules"]["default"];self.rules=[];self.deadline=None
+        self.used=Counter();self.next=1;self.changed=asyncio.Event();self.worker=None
+        self.default=config["rules"]["default"];self.rules=[];self.fact_names=set()
     def accounts(self,e):
         if e["type"] in MONEY:
             if e["account_id"] not in self.balances:raise Invalid("UNKNOWN_ACCOUNT")
@@ -27,7 +37,9 @@ class Session:
                 compiled=await asyncio.wait_for(asyncio.to_thread(compile_rules,rules),timeout=5.5)
             except Exception:
                 status,body=422,{"error":"COMPILATION_FAILED"}
-            else:self.rules,self.default=compiled,rules["default"]
+            else:
+                self.rules,self.default=compiled,rules["default"]
+                self.fact_names=set().union(*(names(r["when"]) for r in compiled))
         elif typ=="ANALYST_VERDICT":
             n=e["ref_seq"];prev=self.events.get(n)
             if prev and prev["type"]=="TRANSFER" and e["verdict"]=="FRAUD":
@@ -43,7 +55,7 @@ class Session:
             elif a in self.frozen:d,reasons="DECLINE",["ACCOUNT_FROZEN"]
             elif self.balances[a]<amount:d,reasons="DECLINE",["INSUFFICIENT_FUNDS"]
             else:
-                keys=set().union(*(names(r["when"]) for r in self.rules))
+                keys=self.fact_names
                 vals={k:fact(k,e,self) for k in sorted(keys)}
                 facts={k:v for k,v in vals.items() if not k.startswith("event.")}
                 hits=[]
@@ -68,38 +80,81 @@ class Session:
                   "explanation":f"{d}: {', '.join(reasons)}; rules: {', '.join(matched)}; facts: {facts}"}
         self.history.append(e);self.events[e["seq"]]=e
         return status,body
-    async def deliver(self,e):
-        n=e["seq"];payload=json.dumps(e,sort_keys=True,separators=(",",":"),ensure_ascii=False)
-        async with self.changed:
-            self.accounts(e)
-            while True:
-                if n in self.cache:
-                    previous,response=self.cache[n]
-                    if previous!=payload:raise Invalid("PAYLOAD_MISMATCH",409)
-                    return response
-                if n<self.next:raise Invalid("STALE_SEQ",409)
-                if n in self.pending and self.pending[n]!=payload:raise Invalid("PAYLOAD_MISMATCH",409)
-                self.pending[n]=payload
-                if n==self.next:
-                    response=await self.process(e)
-                    self.cache[n]=(payload,response);self.pending.pop(n,None)
-                    self.next+=1;self.deadline=None;self.changed.notify_all()
-                    return response
-                loop=asyncio.get_running_loop()
-                if self.deadline is None:self.deadline=loop.time()+self.gap
-                remaining=self.deadline-loop.time()
-                if remaining<=0:
-                    self.next=min(self.pending);self.deadline=None;self.changed.notify_all()
-                    continue
-                try:await asyncio.wait_for(self.changed.wait(),remaining)
-                except asyncio.TimeoutError:pass
+    async def deliver(self, e, payload):
+        """Admit once; cancellation of an HTTP waiter cannot strand a sequence.
+
+        Admission has no await, so it is atomic on the one ASGI event loop.
+        The session task owns processing; duplicate callers await the same future.
+        """
+        self.accounts(e)
+        n=e["seq"]
+        if n in self.cache:
+            previous,response=self.cache[n]
+            if previous!=payload:raise Invalid("PAYLOAD_MISMATCH",409)
+            return deepcopy(response)
+        if n<self.next:raise Invalid("STALE_SEQ",409)
+        if n in self.pending:
+            item=self.pending[n]
+            if item.payload!=payload:raise Invalid("PAYLOAD_MISMATCH",409)
+        else:
+            loop=asyncio.get_running_loop()
+            item=Pending(payload,e,loop.time(),loop.create_future())
+            self.pending[n]=item
+        self.changed.set()
+        if self.worker is None or self.worker.done():
+            self.worker=asyncio.create_task(self.run(),name="nightwatch-session")
+        return deepcopy(await asyncio.shield(item.future))
+
+    async def run(self):
+        try:
+            while self.pending:
+                if self.next not in self.pending:
+                    # A buffered request has already waited for every earlier gap.
+                    # Do not restart its budget for each absent position in a wave.
+                    oldest=min(item.arrived for item in self.pending.values())
+                    remaining=oldest+self.gap-asyncio.get_running_loop().time()
+                    if remaining>0:
+                        self.changed.clear()
+                        try:await asyncio.wait_for(self.changed.wait(),remaining)
+                        except asyncio.TimeoutError:pass
+                        continue
+                    self.next=min(self.pending)
+                n=self.next
+                item=self.pending[n]
+                response=await self.process(item.event)
+                self.cache[n]=(item.payload,response)
+                del self.pending[n]
+                self.next=n+1
+                if not item.future.done():item.future.set_result(response)
+        except asyncio.CancelledError:
+            for item in self.pending.values():item.future.cancel()
+            self.pending.clear()
+            raise
+        except Exception as exc:
+            # Never leave waiters blocked if an internal defect escapes processing.
+            for item in self.pending.values():
+                if not item.future.done():
+                    item.future.set_exception(exc)
+                    item.future.exception()  # retrieve even if all HTTP waiters left
+            self.pending.clear()
+            raise
+
 
 class Engine:
     def __init__(self):self.sessions={}
+
     async def decide(self,e):
         check(e)
+        # JSON types remain distinct in the identity, including int vs bool.
+        payload=json.dumps(e,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
+        e=project(e)
         sid=e["session_id"]
         if sid not in self.sessions:
             if e["type"]!="SESSION_START":raise Invalid("UNKNOWN_SESSION")
             self.sessions[sid]=Session(e["config"])
-        return await self.sessions[sid].deliver(e)
+        return await self.sessions[sid].deliver(e,payload)
+
+    async def close(self):
+        tasks=[s.worker for s in self.sessions.values() if s.worker and not s.worker.done()]
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
