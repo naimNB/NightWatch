@@ -602,3 +602,38 @@ def test_additional_wording(phrase, fact, op, value):
 def test_undefined_feature_variants_do_not_borrow_known_meanings(phrase):
     c = condition(phrase + " is missing or null")
     assert c["fact"].startswith("unknown.")
+
+
+def test_generated_binary_spoken_groups_without_parentheses():
+    import random
+    import itertools
+
+    rng = random.Random(933)
+    phrases = [
+        "the amount is at least 5",
+        'the memo equals "yes"',
+        "the available balance is no more than 8",
+        "whether the payee is new equals true",
+    ]
+
+    def build(depth):
+        if depth == 0 or rng.random() < 0.3:
+            i = rng.randrange(4)
+            return phrases[i], lambda bits, i=i: bits[i]
+        a, fa = build(depth - 1)
+        b, fb = build(depth - 1)
+        if rng.randrange(2):
+            return "both " + a + " and " + b, lambda bits: fa(bits) and fb(bits)
+        return "either " + a + " or " + b, lambda bits: fa(bits) or fb(bits)
+
+    for _ in range(100):
+        phrase, oracle = build(3)
+        compiled = condition(phrase)
+        for bits in itertools.product([False, True], repeat=4):
+            values = {
+                "event.amount": 5 if bits[0] else 4,
+                "event.memo": "yes" if bits[1] else "no",
+                "account.balance": 8 if bits[2] else 9,
+                "counterparty.is_new": bits[3],
+            }
+            assert match(compiled, values) == oracle(bits), phrase

@@ -164,3 +164,45 @@ def test_unknown_session_and_account_do_not_admit():
         assert (await eng.decide(transfer(2)))[1]["balance_after"] == 900
 
     run(scenario())
+
+
+def test_compiler_timeout_cannot_apply_a_late_result(monkeypatch):
+    import app.engine as module
+    from app.engine import Session
+    from test_ledger import rule
+
+    original = module.compile_rules
+
+    def slow(ruleset):
+        time.sleep(0.08)
+        return original(ruleset)
+
+    async def scenario():
+        session = Session(start()["config"])
+        monkeypatch.setattr(module, "compile_rules", slow)
+        update = event(2, "RULES_UPDATE", rules=rules([rule(decision="DECLINE")]))
+        result = await session.process(update, compile_budget=0.01)
+        assert result == (422, {"error": "COMPILATION_FAILED"})
+        await asyncio.sleep(0.1)
+        assert session.rules == [] and session.default["decision"] == "APPROVE"
+        assert len(session.history) == 1
+
+    run(scenario())
+
+
+def test_exhausted_compile_budget_consumes_update_without_launching_work(monkeypatch):
+    import app.engine as module
+    from app.engine import Session
+
+    def should_not_run(_):
+        raise AssertionError("compiler started after budget")
+
+    async def scenario():
+        session = Session(start()["config"])
+        monkeypatch.setattr(module, "compile_rules", should_not_run)
+        assert await session.process(
+            event(2, "RULES_UPDATE", rules=rules()), compile_budget=0
+        ) == (422, {"error": "COMPILATION_FAILED"})
+        assert len(session.history) == 1
+
+    run(scenario())

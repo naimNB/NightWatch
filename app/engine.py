@@ -89,15 +89,17 @@ class Session:
             if self.owners[e["account_id"]] != e["customer"]["id"]:
                 raise Invalid("INVALID_FIELD")
 
-    async def process(self, e):
+    async def process(self, e, compile_budget=5.5):
         typ = e["type"]
         body = ack()
         status = 200
         if typ in {"SESSION_START", "RULES_UPDATE"}:
             rules = e["config"]["rules"] if typ == "SESSION_START" else e["rules"]
             try:
+                if compile_budget <= 0:
+                    raise TimeoutError("compilation queue budget exhausted")
                 compiled = await asyncio.wait_for(
-                    asyncio.to_thread(compile_rules, rules), timeout=5.5
+                    asyncio.to_thread(compile_rules, rules), timeout=compile_budget
                 )
             except Exception:
                 status, body = 422, {"error": "COMPILATION_FAILED"}
@@ -233,7 +235,10 @@ class Session:
                     self.next = min(self.pending)
                 n = self.next
                 item = self.pending[n]
-                response = await self.process(item.event)
+                budget = min(
+                    5.5, item.arrived + 7.5 - asyncio.get_running_loop().time()
+                )
+                response = await self.process(item.event, compile_budget=budget)
                 self.cache[n] = (item.payload, response)
                 del self.pending[n]
                 self.next = n + 1
