@@ -1,7 +1,36 @@
-# NightWatch
+# NightWatch — Epoch Zero
 
-Team Epoch Zero — RUET CSE FEST 2K27 AI Hackathon.
+Initial executable baseline for RUET CSE FEST 2K27 BYTE CITY, Mission 01. Synthetic banking events only.
 
-Initial repository for a synthetic banking rule engine. Implementation and validation are in progress.
+## Run locally
 
-AI assistance: ChatGPT (architecture and code generation).
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements-dev.txt
+    uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+
+GET /health returns {"status":"ok"}. POST /decide accepts one JSON event.
+Use a single worker and a single replica because sessions are in memory.
+
+## Modules
+
+- app/main.py: HTTP endpoints
+- app/validation.py: envelope and event validation
+- app/engine.py: per-session ordering, cache, ledger, holds and verdicts
+- app/features.py: built-in facts and history feature registry
+- app/rules.py: strict DSL evaluator, initial English patterns, optional LLM fallback
+
+## Container
+
+    docker build -t nightwatch .
+    docker run --rm -p 8000:8000 nightwatch
+
+## Important limitations / next steps
+
+This is a development baseline, not a validated contest submission. The deterministic English parser covers only a small subset of the published phrasing conventions, including the sample's core patterns. Expand and test it for arbitrary nesting, negation, typed comparisons, lists, enum phrases and all feature descriptions. Unsupported rules return 422 as specified. Optional OpenAI-compatible compiler needs RULE_LLM_API_KEY, RULE_LLM_MODEL and optionally RULE_LLM_BASE_URL set on the host; ChatGPT/Copilot coding subscriptions are not runtime API keys. Keep secrets out of Git.
+
+The documents do not clearly specify aggregation across conflicting matched decisions; the current assumption is strongest decision (DECLINE > HOLD > APPROVE), with unique reasons in evaluation order. Verify with organizers. Additional validation, cancellation behavior and concurrency stress tests are needed. Restarting loses sessions. Do not deploy multiple workers. No supplied problem materials or answer fixture have been committed.
+
+## AI disclosure
+
+ChatGPT assisted with architecture, initial source code and documentation. The team must review and validate the implementation, disclose any additional AI tools, and deploy before the deadline.
