@@ -153,3 +153,14 @@ Each row has compiler-meaning tests, window/grouping/current-event tests and ind
 Built-ins tested: `account.balance`, `counterparty.confirmed_fraud`, `counterparty.first_seen_days`, `counterparty.is_new`, `counterparty.mins_since_beneficiary_add`, `txn.amount_pct_of_monthly_avg`, `txn.geo_is_home`, `txn.hour`.
 
 Event fields tested (36): `event.account_id`, `event.agent_id`, `event.amount`, `event.beneficiary.account_id`, `event.beneficiary.bank`, `event.beneficiary.name`, `event.biller_category`, `event.card_id`, `event.counterparty.account_id`, `event.counterparty.bank`, `event.counterparty.first_seen`, `event.counterparty.name`, `event.customer.account_age_days`, `event.customer.age_band`, `event.customer.avg_monthly_out`, `event.customer.home_geo`, `event.customer.id`, `event.customer.last_active_days`, `event.customer.segment`, `event.device_id`, `event.entry_mode`, `event.geo`, `event.memo`, `event.merchant.category`, `event.merchant.country`, `event.merchant.id`, `event.method`, `event.new_device_id`, `event.old_device_id`, `event.rail`, `event.ref_seq`, `event.source`, `event.source_country`, `event.success`, `event.type`, `event.verdict`.
+
+
+## Phase 2 compiler remediation
+
+See [phase2-audit.md](phase2-audit.md) for findings F-01–F-10 and exact evidence.
+The 619-test baseline is preserved; 96 independent tests add exact-tree, threshold,
+missing/NOT, operator-composition, quoted-Unicode and real transaction checks.
+Only app/compiler.py changed at runtime. History, ledger, session ordering, schema
+validation and aggregation policies retain their verified behavior. The team-provided
+Claude audit is credited as read-only review, with official specifications controlling
+which recommendations were accepted.

@@ -11,7 +11,7 @@ On a machine with Docker, before 10 December 2026 at 22:00 Asia/Dhaka:
 ```sh
 git clone https://github.com/naimNB/NightWatch.git
 cd NightWatch
-git switch feat/competition-ready
+git switch fix/compiler-correctness
 git rev-parse HEAD
 # Record this full SHA; use it as the immutable image tag.
 COMMIT_SHA=$(git rev-parse HEAD)
@@ -62,7 +62,7 @@ configuration, rebuild/redeploy or submit after 10 December at 22:00 +06:00.
 |---|---|
 | Public HTTPS API base URL | Not deployed / team must supply |
 | Repository | https://github.com/naimNB/NightWatch |
-| Development branch | feat/competition-ready |
+| Development branch | fix/compiler-correctness |
 | Exact deployed commit SHA | None; record the reviewed SHA actually built and deployed |
 | Verified public health endpoint | None; local health was verified only |
 | Explanation video | Outline in docs/demo.md; team must record/upload |
@@ -72,3 +72,48 @@ The official event page links the contest portal at https://ruetcsefest2k27.xyz/
 Use the submission form linked there; do not infer successful submission from a
 repository push. The general rulebook is linked at
 https://csefest.ruet.ac.bd/media/documents/2026-12/968f6c68-e94f-43de-a58d-06efd47c7ff7.pdf.
+
+
+## Phase 2 container verification before public deployment
+
+Docker was unavailable to the implementation agent. On the team's Docker machine,
+use a fresh container and a non-default internal port to check PORT handling as well
+as readiness. Set FIXTURE to the local, unchanged official Night 0 file. The replay
+script needs the already documented development Python dependencies.
+
+```sh
+COMMIT_SHA=$(git rev-parse HEAD)
+FIXTURE='/absolute/path/Night_Watch_Night_0.json'
+docker build --pull --tag "nightwatch:$COMMIT_SHA" .
+docker run --detach --name nightwatch-check --publish 18080:8087 \
+  --env PORT=8087 --env RULE_DECISION_POLICY=strongest \
+  --env RULE_REASON_POLICY=unique "nightwatch:$COMMIT_SHA"
+# Wait for healthy; startup must finish within 90 seconds.
+docker inspect --format '{{json .State.Health}}' nightwatch-check
+curl --fail --silent --show-error http://127.0.0.1:18080/health
+# Exact body must be {"status":"ok"}; no extra worker may be started.
+docker exec nightwatch-check id -u
+docker top nightwatch-check
+python scripts/replay.py "$FIXTURE" --url http://127.0.0.1:18080 --report reports/docker-night0.json
+# After inspecting all seven passes, remove this test-only container.
+docker stop nightwatch-check
+docker rm nightwatch-check
+```
+
+Expected UID is 10001. The process list must contain a single Uvicorn worker.
+Use a fresh production container after the test; do not reuse a fixture-populated
+instance for evaluation. Public deployment still requires team approval.
+
+## Rollback before submission lock
+
+The preserved baseline is `c2eef992fb436fc656aae7fa40c35bf41e40250e` on
+`feat/competition-ready`. To build it without changing either branch:
+
+```sh
+git worktree add --detach ../NightWatch-baseline c2eef992fb436fc656aae7fa40c35bf41e40250e
+docker build --pull --tag nightwatch:c2eef992fb436fc656aae7fa40c35bf41e40250e ../NightWatch-baseline
+```
+
+Selecting that image for an approved deployment is a pre-deadline team decision.
+Neither candidate supports restoring in-memory sessions after replacement. Never
+switch/redeploy after the competition lock, including as a purported rollback.

@@ -181,6 +181,19 @@ def clean(s):
     return re.sub(r"^(?:(?:the|this|their|its|our)\s+)+", "", s).strip()
 
 
+def structural_words(s):
+    """Hide conjunctions belonging to a fact description, not a condition group."""
+    kind = r"(?:transfers?|logins?|mfs cash-outs?|card payments?|bill payments?)"
+    s = re.sub(rf"{kind}(?:\s*(?:,\s*(?:and|or)?|or|and)\s*{kind})+", "event kinds", s)
+    s = re.sub(r"city or district", "place", s)
+    s = re.sub(
+        r"(?:,?\s*and)?\s*,?\s*including (?:the )?current event|and (?:the current|this event|this one)",
+        "",
+        s,
+    )
+    return s
+
+
 def resolve_fact(description):
     """Resolve a complete fact description. None denotes an unknown keyword."""
     s = clean(description)
@@ -489,6 +502,12 @@ class Compiler:
 
     def atom(self, s):
         s = s.strip(" ,;:.")
+        # RL 1.7 supplies whole-group NOT and excludes ambiguous extra syntax.
+        # These must not degrade into a missing keyword or a partial known fact.
+        if re.search(
+            r"\bbut\b|\b(?:is|are|was|were) not (?:at least|more than|less than)\b", s
+        ):
+            raise CompileError("unsupported connective or inline negation")
         # Empty boolean groups explicitly state their identity.
         if re.fullmatch(
             r"all of (?:an? )?empty (?:list|group) of conditions(?: are met)?(?:,? which is always true)?",
@@ -556,8 +575,10 @@ class Compiler:
                     value = self.value(rhs)
             except (ValueError, IndexError):
                 continue
-            if re.search(r"\band\b", desc) and not re.search(
-                r"and (?:including|the current|this event|this one)", desc
+            structural = structural_words(desc)
+            if re.search(
+                r"\b(?:and|or|both|either|all of|any one|not the case)\b|[,;:]",
+                structural,
             ):
                 continue
             fact = resolve_fact(desc)
@@ -579,19 +600,6 @@ class Compiler:
             if fact is None:
                 # Unknown *atomic* meanings are missing. Do not swallow a group as
                 # an unknown leaf just because it ends with a valid comparison.
-                structural = re.sub(
-                    r"(?:transfers?|logins?|mfs cash-outs?|card payments?|bill payments?) or (?:transfers?|logins?|mfs cash-outs?|card payments?|bill payments?)",
-                    "event kinds",
-                    desc,
-                )
-                structural = re.sub(
-                    r",? including (?:the )?current event", "", structural
-                )
-                if re.search(
-                    r"\b(?:and|or|both|either|all of|any one|not the case)\b|[,;:]",
-                    structural,
-                ):
-                    continue
                 if not desc.strip():
                     continue
                 fact = "unknown." + clean(desc)
@@ -599,7 +607,8 @@ class Compiler:
 
         # A verb phrase cannot consume a sibling condition. Feature-kind lists
         # use 'or'; their complete meaning is resolved before this fallback.
-        compound = bool(re.search(r",(?!\s*including)|;|\band\b", s))
+        structural = re.sub(r"\bor (?:more|less)\b", "", structural_words(s))
+        compound = bool(re.search(r",|;|\b(?:and|or)\b", structural))
         # Verb phrases place the comparison inside a feature description.
         for m in re.finditer(
             r"(?:(at least|no more than|at most|more than|less than)\s+(-?\d+)|(-?\d+)\s+(?:taka\s+|(?:minutes?|days)\s+(?:ago\s+)?|times\s+)?or (more|less))",
@@ -735,18 +744,41 @@ class Compiler:
                     pass
             # Spoken lists use semicolons/commas; homogeneous unambiguous conjunctions
             # are allowed. Commas in quoted strings and operator lists remain masked.
-            for sep in ("punct", "and" if key == "all" else "or"):
+            kinds = (
+                ("punct", "and" if key == "all" else "or")
+                if m
+                else ("punct", "and", "or")
+            )
+            for sep in kinds:
                 for split in separators(s, sep):
                     left, right = s[: split.start()], s[split.end() :]
+                    split_key = (
+                        key
+                        if m
+                        else ("any" if re.search(r"\bor\b", split[0]) else "all")
+                    )
+                    if m and re.search(r"\b(?:and|or)\b", split[0]):
+                        if ("or" in split[0]) != (key == "any"):
+                            continue
                     right = re.sub(r"^(?:and|or)\s+", "", right)
                     right = re.sub(r"^on top of both of those\s+", "", right)
                     try:
                         a = rec(left, depth + 1)
                         b = rec(
-                            ("any one of these: " if key == "any" else "") + right,
+                            ("any one of these: " if m and key == "any" else "")
+                            + right,
                             depth + 1,
                         )
-                        return combine(key, [a, b])
+                        if not m:
+                            opposite = "all" if split_key == "any" else "any"
+                            for raw, child in ((left, a), (right, b)):
+                                explicit = re.match(
+                                    r"\s*(?:\(|both |either |all of these:|any one of these:|any of these:|all these conditions:)",
+                                    raw,
+                                )
+                                if opposite in child and not explicit:
+                                    raise CompileError("bare mixed AND/OR is ambiguous")
+                        return combine(split_key, [a, b])
                     except CompileError:
                         continue
             raise CompileError("unsupported group wording")

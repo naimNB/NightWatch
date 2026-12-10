@@ -6,6 +6,12 @@ computes the published facts, and maintains integer-Taka balances, holds and fre
 All data is synthetic. There is no frontend, runtime AI API, paid model dependency,
 or added fraud policy.
 
+Phase 2 candidate: **715 tests passed**, including all previous 619 tests and 96
+independent compiler regressions. Official Night 0: **7/7**; maximum measured local
+HTTP latency **1703.767 ms**. See [Phase 2 audit and verification](docs/phase2-audit.md).
+The recommended branch is `fix/compiler-correctness`; the previous verified
+`feat/competition-ready` branch remains unchanged for rollback.
+
 This is a verified development candidate, not a deployed or submitted entry.
 The team requested Docker preparation only. No merge to `main`, deployment or
 submission has been performed. Organizer materials and credentials are not in Git.
@@ -193,10 +199,12 @@ redeployments after that time. The technical statement asks for availability thr
 
 ## Credits and AI disclosure
 
-**ChatGPT** was disclosed by the baseline implementation. **OpenAI Codex** assisted
-with this revision's specification review, implementation, testing and documentation.
-No other AI tool was used by this revision, no runtime model/API was invoked, and
-no project implementation was imported. The team must add any tools it used outside
+**ChatGPT** was disclosed by the baseline implementation. **OpenAI Codex / ChatGPT Work** assisted
+with specification review, implementation, testing and documentation. **Claude**
+performed the team's independent read-only technical audit; it is not credited with
+implementing these fixes. Codex reproduced and checked the supplied findings against
+the official specifications before changing the compiler. No runtime model/API was
+invoked and no project implementation was imported. The team must add any tools it used outside
 this session. Every member should be able to explain the actual submitted code.
 
 Runtime: Python, FastAPI, Starlette, Uvicorn, Pydantic and their pinned dependencies.

@@ -34,6 +34,6 @@ All packages below were used during implementation or verification. Runtime need
 
 The container uses the Docker Official Python image (Debian slim base); image tag and digest are pinned in Dockerfile. The image itself has not been executed in the current environment. Git/GitHub preserve and host the genuine project history. Poppler extracted/rendered the supplied PDFs for review; it is not a service dependency.
 
-AI assistance: the baseline README disclosed ChatGPT. OpenAI Codex assisted with this revision, code, tests, specification review, and documentation. No runtime AI provider was called; no other AI coding tool or model has been verified as used. The registered team must add any tools it used outside this session.
+AI assistance: the baseline README disclosed **ChatGPT**. **OpenAI Codex / ChatGPT Work** assisted with implementation, tests, specification review and documentation. The team used **Claude** for an independent read-only technical audit after Phase 1. Claude did not implement these fixes; Codex reproduced the reported findings, checked them against the original specifications and implemented the justified changes. No runtime AI provider was called. The registered team must add any other tools it used outside this session.
 
 The organizers’ two PDFs and Night 0 were used only as local specification/replay sources. They are not bundled or committed. No external project implementation, hidden tests, external training dataset, or pretrained model was imported.
